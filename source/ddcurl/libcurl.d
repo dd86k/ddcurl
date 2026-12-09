@@ -6,10 +6,12 @@ import std.string;
 import std.conv : text;
 version (DynamicBinding) import ddloader;
 
-// NOTE: CurlException does not clean CURL* handles
+/// Thrown on libcurl failures, carries the curl code and the HTTP status when known.
+///
+/// NOTE: Does not clean up CURL* handles.
 class CurlException : Exception
 {
-    // Via code
+    /// Error from code alone.
     this(CURLcode _code,
         string _file = __FILE__, size_t _line = __LINE__)
     {
@@ -18,21 +20,18 @@ class CurlException : Exception
         code = _code;
     }
     
-    // Via error buffer
-    this(ref char[CURL_ERROR_SIZE] buf,
+    /// Error from code, using the detail curl wrote in buf when there is one.
+    this(CURLcode _code, ref const(char)[CURL_ERROR_SIZE] buf,
         string _file = __FILE__, size_t _line = __LINE__)
     {
         import core.stdc.string : strlen;
-        // If we have a length, slice it.
-        // Otherwise, generic message. (We probably forgot to set the option)
         size_t l = strlen(buf.ptr);
-        string m = l ? buf[0..l].idup : "A curl error happened";
-        super(m, _file, _line);
-        code = 0;
+        string detail = l ? buf[0..l].idup : curlErrorMessage(_code);
+        super(text(detail, " (code: ", _code, ")"), _file, _line);
+        code = _code;
     }
     
-    // Via code + curl handle (extracts HTTP status)
-    // Notably useful for code 22
+    /// Error from code, with the HTTP status read from curl (useful for CURLE_HTTP_RETURNED_ERROR).
     this(CURLcode _code, CURL *curl,
         string _file = __FILE__, size_t _line = __LINE__)
     {
@@ -42,7 +41,7 @@ class CurlException : Exception
         super(m, _file, _line);
     }
 
-    // Generic message, when all else fails
+    /// Error with only a message, code is zero.
     this(string message,
         string _file = __FILE__, size_t _line = __LINE__)
     {
@@ -57,6 +56,7 @@ class CurlException : Exception
     int statusCode;
 
 private:
+    /// HTTP status of the last response on curl, or 0.
     static int getHTTPStatus(CURL *curl)
     {
         if (curl == null)
@@ -708,6 +708,7 @@ version (DynamicBinding)
         DynamicLibrary lib; // "lib" to avoid conflicting with module name
     }
 
+    /// Load (dynamic) and globally initialize libcurl once, throws on failure.
     void curlLoad()
     {
         if (lib.handle) return;
@@ -805,6 +806,7 @@ else version (StaticBinding)
 
     private __gshared bool _initialized;
 
+    /// Load (dynamic) and globally initialize libcurl once, throws on failure.
     void curlLoad()
     {
         if (_initialized) return;

@@ -6,9 +6,7 @@ import std.outbuffer;
 import std.uri;
 import std.string;
 import std.algorithm.searching : startsWith;
-import std.json;
 import std.conv : to;
-import std.concurrency;
 import ddcurl.libcurl;
 import ddcurl.utils;
 import ddlogger;
@@ -17,6 +15,7 @@ import ddcurl.websocket : openWebSocket;
 
 immutable
 {
+    /// Authorization header field name.
     string httpHeaderAuthorization = "Authorization";
 }
 
@@ -194,10 +193,11 @@ package:
     }
 }
 
+/// Result of a request, owns its body and headers.
 struct HTTPResponse
 {
-    int code;
-    string text;
+    int code;    /// HTTP status code of the final response.
+    string text; /// Response body, decompressed unless setAcceptEncoding(false).
     HTTPHeaders headers; /// Response headers of the final response.
 
     /// Response body as raw bytes. The body is stored as-is; this is a
@@ -208,6 +208,9 @@ struct HTTPResponse
     }
 }
 
+/// HTTP client reusing one curl handle across requests, settings apply to all future requests.
+///
+/// NOTE: Not thread-safe, use one client per thread.
 class HTTPClient
 {
     this()
@@ -271,7 +274,6 @@ class HTTPClient
         config.headers[name] = value;
         return this;
     }
-    // remove default header
     /// Remove header from all future requests.
     /// Params:
     ///   name = Field name.
@@ -635,34 +637,6 @@ class HTTPClient
         return send(canon);
     }
 
-    // perform a post request with an associative array payload
-    /*
-    HTTPResponse post(string path, ...)
-    {
-        import core.vararg;
-        
-        size_t argcount = _arguments.length;
-        if (argcount == 0)
-            return post(path, null);
-        if (argcount % 2)
-            throw new Exception("Odd count of arguments");
-        
-        scope HTTPPostData payload = new HTTPPostData();
-        
-    Larg:
-        string field = va_arg!string(_argptr);
-        string value = va_arg!string(_argptr);
-        payload.add(field, value);
-        if (argcount - 2 > 0)
-        {
-            argcount -= 2;
-            goto Larg;
-        }
-        
-        return post(path, payload.toString());
-    }
-    */
-    
     /// Connect to a WebSocket with this client's base URL, headers, timeouts, and cookies.
     ///
     /// Protocols: ws://, wss://
@@ -732,7 +706,7 @@ private:
         return url;
     }
     
-    // Check if a request header was set, regardless of its casing
+    /// True if a request header named name is set, regardless of case.
     bool hasHeader(string name)
     {
         foreach (string key, string value; config.headers)
@@ -752,6 +726,7 @@ private:
         return list;
     }
     
+    /// Perform the prepared request on path and return its response, throws on transport errors.
     HTTPResponse send(string path)
     {
         assert(curl);
@@ -800,9 +775,10 @@ private:
         // Perform request
         memorybuf.reset();
         respHeaders.clear();
+        error_buffer[0] = 0;
         CURLcode code = curl_easy_perform(curl);
         if (code)
-            throw new CurlException(code);
+            throw new CurlException(code, error_buffer);
         
         // Get response code
         c_long response_code;

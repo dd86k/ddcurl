@@ -2,7 +2,7 @@
 module ddcurl.websocket;
 
 import core.stdc.stdlib : malloc, realloc, free;
-import core.stdc.string : memcpy, strerror;
+import core.stdc.string : strerror;
 import core.stdc.errno  : errno, EINTR;
 import core.stdc.config : c_long;
 import core.time : MonoTime, msecs;
@@ -344,8 +344,7 @@ private:
         return sockfd;
     }
     
-    // Poll the socket until it is ready for the given events (POLLIN or POLLOUT).
-    // Returns: true when the socket is ready, false when the poll timed out.
+    /// Wait up to timeout ms for events (POLLIN or POLLOUT), true if ready, false on timeout.
     bool pollSocket(short events, int timeout)
     {
         pollfd pfd;

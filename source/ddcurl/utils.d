@@ -1,11 +1,12 @@
 module ddcurl.utils;
 
 import core.stdc.string : memcpy;
-import core.stdc.stdlib : malloc, realloc, free;
+import core.stdc.stdlib : realloc, free;
 import core.stdc.config : c_long;
 import ddcurl.libcurl;
 import ddlogger;
 
+/// Growable malloc buffer that collects a response body.
 package
 struct MemoryBuffer
 {
@@ -20,6 +21,7 @@ struct MemoryBuffer
         close();
     }
     
+    /// Empty the buffer, shrinking it back to INITCAP if it grew past it.
     void reset()
     {
         // Help long-lived sessions (e.g., client services).
@@ -32,6 +34,7 @@ struct MemoryBuffer
         length = 0;
     }
     
+    /// Append size bytes from data, growing as needed.
     void append(void *data, size_t size)
     {
         logTrace("data=%s size=%u", data, size);
@@ -56,6 +59,7 @@ struct MemoryBuffer
         length += size;
     }
     
+    /// Set the capacity to newsize bytes.
     void resize(size_t newsize)
     {
         logTrace(".buffer=%s .cap=%u .len=%u newsize=%u", buffer, capacity, length, newsize);
@@ -66,6 +70,7 @@ struct MemoryBuffer
         capacity = newsize;
     }
     
+    /// Free the buffer.
     void close()
     {
         if (buffer) free(buffer);
