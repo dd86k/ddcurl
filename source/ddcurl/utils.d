@@ -2,6 +2,7 @@ module ddcurl.utils;
 
 import core.stdc.string : memcpy;
 import core.stdc.stdlib : malloc, realloc, free;
+import core.stdc.config : c_long;
 import ddcurl.libcurl;
 import ddlogger;
 
@@ -80,7 +81,7 @@ struct MemoryBuffer
 
 /// Build a curl header list from name/value pairs, or null if empty. Caller frees it.
 package
-curl_slist* makeHeaderList(string[string] headers)
+curl_slist* makeHeaderList(const(string[string]) headers)
 {
     curl_slist *list;
     foreach (string name, string value; headers)
@@ -95,6 +96,40 @@ curl_slist* makeHeaderList(string[string] headers)
         list = temp;
     }
     return list;
+}
+
+/// Transport settings shared by HTTP requests and WebSocket connections.
+package
+struct ConnectOptions
+{
+    string userAgent;           /// User-Agent value, null to send none
+    string[string] headers;     /// Extra request headers
+    string cookieFile;          /// null = disabled, "" = in-memory only, path = file
+    c_long verbose;             /// Print curl's trace to stderr
+    c_long verifyPeers = 1;     /// Verify the TLS peer and host name
+    c_long timeoutMs = 30_000;  /// Whole request, 0 for none
+    c_long connectTimeoutMs;    /// Connection phase only, 0 for curl's default
+    c_long lowSpeedLimit;       /// Bytes per second, 0 disables the stall check
+    c_long lowSpeedTime;        /// Seconds under lowSpeedLimit before aborting
+}
+
+/// Apply opts to handle, except headers since their list outlives this call.
+package
+void applyOptions(CURL *handle, ref const(ConnectOptions) opts)
+{
+    import std.string : toStringz;
+
+    curl_set_option(handle, CURLOPT_VERBOSE, opts.verbose);
+    curl_set_option(handle, CURLOPT_SSL_VERIFYPEER, opts.verifyPeers);
+    curl_set_option(handle, CURLOPT_SSL_VERIFYHOST, opts.verifyPeers);
+    curl_set_option(handle, CURLOPT_TIMEOUT_MS, opts.timeoutMs);
+    curl_set_option(handle, CURLOPT_CONNECTTIMEOUT_MS, opts.connectTimeoutMs);
+    curl_set_option(handle, CURLOPT_LOW_SPEED_LIMIT, opts.lowSpeedLimit);
+    curl_set_option(handle, CURLOPT_LOW_SPEED_TIME, opts.lowSpeedTime);
+    curl_set_option(handle, CURLOPT_USERAGENT,
+        opts.userAgent ? opts.userAgent.toStringz() : cast(const(char)*)null);
+    if (opts.cookieFile !is null)
+        curl_set_option(handle, CURLOPT_COOKIEFILE, opts.cookieFile.toStringz());
 }
 
 /// Join base and path with exactly one slash between them, path wins if it has a scheme or base is empty.

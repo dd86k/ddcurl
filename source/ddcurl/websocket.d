@@ -367,7 +367,52 @@ private:
     }
 }
 
-/// High-level representation of a WebSocket client.
+/// Open a WebSocket at url with opts, borrowing share only for the handshake.
+///
+/// NOTE: share has no lock callbacks, so the handshake must run on the
+///       thread that owns share. The handle drops it afterwards, so the
+///       socket may outlive share or move to another thread.
+package
+WebSocket openWebSocket(string url, ref const(ConnectOptions) opts, CURLSH *share = null)
+{
+    assert(url);
+
+    // Dynamic binding loads ws functions optionally, they may be null
+    version (DynamicBinding)
+    {
+        if (curl_ws_recv == null || curl_ws_send == null)
+            throw new Exception("WebSockets are unavailable");
+    }
+
+    // A WebSocket needs its own handle in CONNECT_ONLY mode
+    CURL *curl = curl_easy_init();
+    if (curl == null)
+        throw new CurlException("curl_easy_init failed");
+    scope (failure) curl_easy_cleanup(curl);
+
+    curl_set_option(curl, CURLOPT_URL, url.toStringz());
+    curl_set_option(curl, CURLOPT_CONNECT_ONLY, 2); // WS style
+    if (share)
+        curl_set_option(curl, CURLOPT_SHARE, cast(void*)share);
+    applyOptions(curl, opts);
+
+    curl_slist *curl_headers = makeHeaderList(opts.headers);
+    scope (failure) curl_slist_free_all(curl_headers);
+    if (curl_headers)
+        curl_set_option(curl, CURLOPT_HTTPHEADER, curl_headers);
+
+    // Perform HTTP call, curl manages the upgrade
+    CURLcode code = curl_easy_perform(curl);
+    if (code)
+        throw new CurlException(code, curl);
+
+    if (share)
+        curl_set_option(curl, CURLOPT_SHARE, cast(void*)null);
+
+    return WebSocket(curl, curl_headers);
+}
+
+/// Standalone WebSocket opener, use HTTPClient.connectSocket to reuse a client's settings and cookies.
 class WebSocketClient
 {
     this()
@@ -378,21 +423,42 @@ class WebSocketClient
     /// Add header to all future connections.
     typeof(this) addHeader(string name, string value)
     {
-        headers[name] = value;
+        options.headers[name] = value;
+        return this;
+    }
+    
+    /// Set the User-Agent of the handshake.
+    typeof(this) setUserAgent(string agent)
+    {
+        options.userAgent = agent;
         return this;
     }
     
     /// Set peer verification option.
     typeof(this) setVerifyPeers(bool v)
     {
-        curlVerifyPeers = cast(c_long)v;
+        options.verifyPeers = cast(c_long)v;
         return this;
     }
     
     /// Set CURL's verbose flag.
     typeof(this) setVerbose(bool v)
     {
-        curlVerbose = cast(c_long)v;
+        options.verbose = cast(c_long)v;
+        return this;
+    }
+    
+    /// Set the handshake timeout in milliseconds, 0 for none. Default is 30 seconds.
+    typeof(this) setTimeout(long ms)
+    {
+        options.timeoutMs = cast(c_long)ms;
+        return this;
+    }
+    
+    /// Set the connection phase timeout in milliseconds, 0 for curl's default.
+    typeof(this) setConnectTimeout(long ms)
+    {
+        options.connectTimeoutMs = cast(c_long)ms;
         return this;
     }
     
@@ -402,46 +468,11 @@ class WebSocketClient
     /// Returns: WebSocket connection.
     WebSocket connect(string url)
     {
-        assert(url);
-
-        // Dynamic binding loads ws functions optionally; they may be null
-        version (DynamicBinding)
-        {
-            if (curl_ws_recv == null || curl_ws_send == null)
-                throw new Exception("WebSockets are unavailable");
-        }
-
-        // Open connection
-        CURL *curl = curl_easy_init();
-        if (curl == null)
-            throw new CurlException("curl_easy_init failed");
-        scope (failure) curl_easy_cleanup(curl);
-
-        curl_set_option(curl, CURLOPT_URL, url.toStringz());
-        curl_set_option(curl, CURLOPT_CONNECT_ONLY, 2); // WS style
-        curl_set_option(curl, CURLOPT_SSL_VERIFYPEER, curlVerifyPeers);
-        curl_set_option(curl, CURLOPT_SSL_VERIFYHOST, curlVerifyPeers);
-        curl_set_option(curl, CURLOPT_VERBOSE, curlVerbose);
-
-        // Set headers
-        curl_slist *curl_headers = makeHeaderList(headers);
-        scope (failure) curl_slist_free_all(curl_headers);
-        if (curl_headers)
-            curl_set_option(curl, CURLOPT_HTTPHEADER, curl_headers);
-
-        // Perform HTTP call, curl manages the upgrade
-        CURLcode code = curl_easy_perform(curl);
-        if (code)
-            throw new CurlException(code, curl);
-
-        return WebSocket(curl, curl_headers);
+        return openWebSocket(url, options);
     }
     
 private:
-    c_long curlVerifyPeers = 1;
-    c_long curlVerbose;
-
-    string[string] headers;
+    ConnectOptions options;
 }
 
 version (none)

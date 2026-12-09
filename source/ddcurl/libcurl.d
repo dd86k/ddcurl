@@ -98,6 +98,7 @@ version (DynamicBinding)
 }
 
 struct CURL;
+struct CURLSH;
 struct curl_slist; // @suppress(dscanner.style.phobos_naming_convention)
 struct curl_mime;  // @suppress(dscanner.style.phobos_naming_convention)
 struct curl_mimepart; // @suppress(dscanner.style.phobos_naming_convention)
@@ -115,6 +116,11 @@ else
     alias curl_socket_t = int; /// Native socket handle.
     enum curl_socket_t CURL_SOCKET_BAD = -1; /// No socket.
 }
+
+alias CURLSHcode = int;   /// Share API result, 0 on success.
+alias CURLSHoption = int; /// Share API option.
+enum CURLSHoption CURLSHOPT_SHARE = 1; /// Share the given data type.
+enum int CURL_LOCK_DATA_COOKIE = 2; /// Cookie store, for CURLSHOPT_SHARE.
 
 enum size_t CURL_ZERO_TERMINATED = cast(size_t)-1;
 
@@ -302,6 +308,7 @@ enum : CURLoption
     CURLOPT_USERAGENT           = CURLOPT!(CURLOPTTYPE_STRINGPOINT, 18),
     CURLOPT_REFERER             = CURLOPT!(CURLOPTTYPE_STRINGPOINT, 16),
     CURLOPT_FTPPORT             = CURLOPT!(CURLOPTTYPE_STRINGPOINT, 17),
+    CURLOPT_LOW_SPEED_LIMIT     = CURLOPT!(CURLOPTTYPE_LONG, 19),
     CURLOPT_LOW_SPEED_TIME      = CURLOPT!(CURLOPTTYPE_LONG, 20),
     CURLOPT_COOKIE              = CURLOPT!(CURLOPTTYPE_STRINGPOINT, 22),
     CURLOPT_HTTPHEADER          = CURLOPT!(CURLOPTTYPE_SLISTPOINT, 23),
@@ -379,6 +386,7 @@ enum : CURLoption
     CURLOPT_SSH_PUBLIC_KEYFILE  = CURLOPT!(CURLOPTTYPE_STRINGPOINT, 152),
     CURLOPT_FTP_SSL_CCC         = CURLOPT!(CURLOPTTYPE_LONG, 154),
     CURLOPT_TIMEOUT_MS          = CURLOPT!(CURLOPTTYPE_LONG, 155),
+    CURLOPT_CONNECTTIMEOUT_MS   = CURLOPT!(CURLOPTTYPE_LONG, 156),
     CURLOPT_HTTP_TRANSFER_DECODING  = CURLOPT!(CURLOPTTYPE_LONG, 157),
     CURLOPT_NEW_FILE_PERMS      = CURLOPT!(CURLOPTTYPE_LONG, 159),
     CURLOPT_POSTREDIR           = CURLOPT!(CURLOPTTYPE_VALUES, 161),
@@ -642,6 +650,9 @@ version (DynamicBinding)
         alias fn_curl_easy_cleanup      = void function(CURL *handle);
         alias fn_curl_easy_reset        = void function(CURL *handle);
         alias fn_curl_easy_getinfo      = CURLcode function(CURL *curl, CURLINFO info, ...);
+        alias fn_curl_share_init        = CURLSH* function();
+        alias fn_curl_share_setopt      = CURLSHcode function(CURLSH *share, CURLSHoption option, ...);
+        alias fn_curl_share_cleanup     = CURLSHcode function(CURLSH *share);
         alias fn_curl_ws_recv =
             CURLcode function(CURL *curl,
                 void *buffer, size_t buflen,
@@ -675,6 +686,10 @@ version (DynamicBinding)
         fn_curl_easy_cleanup    curl_easy_cleanup;
         fn_curl_easy_reset      curl_easy_reset;
         fn_curl_easy_getinfo    curl_easy_getinfo;
+
+        fn_curl_share_init      curl_share_init;
+        fn_curl_share_setopt    curl_share_setopt;
+        fn_curl_share_cleanup   curl_share_cleanup;
 
         fn_curl_ws_recv curl_ws_recv;
         fn_curl_ws_send curl_ws_send;
@@ -713,6 +728,10 @@ version (DynamicBinding)
         libraryBind(lib, cast(void**)&curl_easy_perform,   "curl_easy_perform");
         libraryBind(lib, cast(void**)&curl_easy_setopt,    "curl_easy_setopt");
         libraryBind(lib, cast(void**)&curl_easy_strerror,  "curl_easy_strerror");
+
+        libraryBind(lib, cast(void**)&curl_share_init,     "curl_share_init");
+        libraryBind(lib, cast(void**)&curl_share_setopt,   "curl_share_setopt");
+        libraryBind(lib, cast(void**)&curl_share_cleanup,  "curl_share_cleanup");
 
         try // optional
         {
@@ -761,6 +780,10 @@ else version (StaticBinding)
         void curl_easy_cleanup(CURL *handle);
         void curl_easy_reset(CURL *handle);
         CURLcode curl_easy_getinfo(CURL *curl, CURLINFO info, ...);
+
+        CURLSH* curl_share_init();
+        CURLSHcode curl_share_setopt(CURLSH *share, CURLSHoption option, ...);
+        CURLSHcode curl_share_cleanup(CURLSH *share);
 
         CURLcode curl_ws_recv(CURL *curl,
             void *buffer, size_t buflen,

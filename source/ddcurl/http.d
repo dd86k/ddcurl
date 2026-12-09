@@ -13,6 +13,7 @@ import ddcurl.libcurl;
 import ddcurl.utils;
 import ddlogger;
 public import ddcurl.websocket : WebSocket;
+import ddcurl.websocket : openWebSocket;
 
 immutable
 {
@@ -227,13 +228,19 @@ class HTTPClient
             curl_easy_cleanup(curl);
             curl = null;
         }
+        // After the handle, which still reads it to write the jar
+        if (cookieShare)
+        {
+            curl_share_cleanup(cookieShare);
+            cookieShare = null;
+        }
     }
     
     /// Set CURL's verbose flag.
     /// Params: verbose = When enabled, CURL outputs information via stderr.
     typeof(this) setVerbose(bool verbose)
     {
-        curlVerbose = cast(long)verbose;
+        config.verbose = cast(c_long)verbose;
         return this;
     }
     
@@ -251,7 +258,7 @@ class HTTPClient
     ///   agent = User agent string.
     typeof(this) setUserAgent(string agent)
     {
-        userAgent = agent;
+        config.userAgent = agent;
         return this;
     }
     
@@ -261,7 +268,7 @@ class HTTPClient
     ///   value = Value.
     typeof(this) addHeader(string name, string value)
     {
-        headers[name] = value;
+        config.headers[name] = value;
         return this;
     }
     // remove default header
@@ -270,7 +277,7 @@ class HTTPClient
     ///   name = Field name.
     typeof(this) removeHeader(string name)
     {
-        headers.remove(name);
+        config.headers.remove(name);
         return this;
     }
     
@@ -279,7 +286,7 @@ class HTTPClient
     ///   v = True to perform peer verification.
     typeof(this) setVerifyPeers(bool v)
     {
-        curlVerifyPeers = cast(c_long)v;
+        config.verifyPeers = cast(c_long)v;
         return this;
     }
     
@@ -297,7 +304,30 @@ class HTTPClient
     ///   ms = Timeout in milliseconds, 0 for none. Default is 30 seconds.
     typeof(this) setTimeout(long ms)
     {
-        curlTimeoutMs = cast(c_long)ms;
+        config.timeoutMs = cast(c_long)ms;
+        return this;
+    }
+    
+    /// Set the timeout for the connection phase alone, DNS and TLS handshake included.
+    /// Params:
+    ///   ms = Timeout in milliseconds, 0 for curl's default of 300 seconds.
+    typeof(this) setConnectTimeout(long ms)
+    {
+        config.connectTimeoutMs = cast(c_long)ms;
+        return this;
+    }
+    
+    /// Abort a transfer that stays under minBytesPerSecond for seconds, off by default.
+    ///
+    /// Unlike setTimeout this does not limit slow but steady downloads, pair it
+    /// with setTimeout(0) for large transfers.
+    /// Params:
+    ///   seconds = Stall duration before aborting, 0 to disable.
+    ///   minBytesPerSecond = Average speed under which the transfer counts as stalled.
+    typeof(this) setStallTimeout(long seconds, long minBytesPerSecond = 1)
+    {
+        config.lowSpeedTime = cast(c_long)seconds;
+        config.lowSpeedLimit = seconds ? cast(c_long)minBytesPerSecond : 0;
         return this;
     }
     
@@ -330,7 +360,7 @@ class HTTPClient
     /// subsequent requests. Cookies are not persisted to disk.
     typeof(this) enableCookies()
     {
-        cookieFile = "";
+        config.cookieFile = "";
         return this;
     }
 
@@ -342,7 +372,7 @@ class HTTPClient
     ///   path = File path. The file is created if it does not exist.
     typeof(this) setCookieJar(string path)
     {
-        cookieFile = path;
+        config.cookieFile = path;
         cookieJar = path;
         return this;
     }
@@ -369,7 +399,7 @@ class HTTPClient
     /// Returns: String pointer. If null, header entry does not exist.
     string* getHeader(string name)
     {
-        return name in headers;
+        return name in config.headers;
     }
     
     /// Perform a GET request.
@@ -633,64 +663,28 @@ class HTTPClient
     }
     */
     
-    /// Connect to a WebSocket.
+    /// Connect to a WebSocket with this client's base URL, headers, timeouts, and cookies.
     ///
     /// Protocols: ws://, wss://
-    /// Returns: WebSocket connection.
+    /// Returns: WebSocket connection, independent from this client once open.
     WebSocket connectSocket(string url)
     {
-        // Dynamic binding loads ws functions optionally; they may be null
-        version (DynamicBinding)
-        {
-            if (curl_ws_recv == null || curl_ws_send == null)
-                throw new Exception("WebSockets are unavailable");
-        }
-        
-        // WebSocket needs its own handle (CONNECT_ONLY mode)
-        CURL *wscurl = curl_easy_init();
-        if (wscurl == null)
-            throw new CurlException("curl_easy_init failed");
-        scope (failure) curl_easy_cleanup(wscurl);
-        
-        // Merge base path if available
-        string path = canonicalPath(url);
-        
-        curl_set_option(wscurl, CURLOPT_URL, path.toStringz());
-        curl_set_option(wscurl, CURLOPT_CONNECT_ONLY, 2); // WS style
-        curl_set_option(wscurl, CURLOPT_MAXREDIRS, curlMaxRedirects);
-        curl_set_option(wscurl, CURLOPT_SSL_VERIFYPEER, curlVerifyPeers);
-        curl_set_option(wscurl, CURLOPT_SSL_VERIFYHOST, curlVerifyPeers);
-        curl_set_option(wscurl, CURLOPT_TIMEOUT_MS, curlTimeoutMs);
-        curl_set_option(wscurl, CURLOPT_VERBOSE, curlVerbose);
-        
-        // Add headers
-        curl_slist *curl_headers = addAllHeaders(wscurl);
-        scope (failure) curl_slist_free_all(curl_headers);
-        
-        // Perform HTTP call, curl manages the upgrade
-        CURLcode code = curl_easy_perform(wscurl);
-        if (code)
-            throw new CurlException(code, wscurl);
-
-        return WebSocket(wscurl, curl_headers);
+        CURLSH *share = config.cookieFile !is null ? cookieStore() : null;
+        return openWebSocket(canonicalPath(url), config, share);
     }
     
 private:
     CURL *curl;
-    string userAgent;
     string baseUrl;
-    string[string] headers; // request headers
+    ConnectOptions config;
     
     // Cookie support
-    string cookieFile; // null = disabled, "" = in-memory only, path = file
     string cookieJar;  // null = disabled, path = write cookies on cleanup
+    CURLSH *cookieShare; // created on first use, see cookieStore
     
     char[CURL_ERROR_SIZE] error_buffer;
 
-    c_long curlVerbose;
     c_long curlMaxRedirects = 5;
-    c_long curlTimeoutMs = 30_000;
-    c_long curlVerifyPeers = 1;
     string acceptEncoding = ""; // null = disabled, "" = every supported encoding
     MemoryBuffer memorybuf;
     HTTPHeaders respHeaders; // Collected during send()
@@ -712,6 +706,23 @@ private:
         curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*)null);
     }
     
+    /// Cookie store shared by the handle and WebSockets of this client, created on first call.
+    CURLSH* cookieStore()
+    {
+        if (cookieShare)
+            return cookieShare;
+        cookieShare = curl_share_init();
+        if (cookieShare == null)
+            throw new CurlException("curl_share_init failed");
+        if (curl_share_setopt(cookieShare, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE))
+        {
+            curl_share_cleanup(cookieShare);
+            cookieShare = null;
+            throw new CurlException("curl_share_setopt failed");
+        }
+        return cookieShare;
+    }
+    
     /// Full URL for suffix joined to the base URL, throws if both are empty.
     string canonicalPath(string suffix)
     {
@@ -724,7 +735,7 @@ private:
     // Check if a request header was set, regardless of its casing
     bool hasHeader(string name)
     {
-        foreach (key, value; headers)
+        foreach (string key, string value; config.headers)
         {
             if (icmp(key, name) == 0)
                 return true;
@@ -735,7 +746,7 @@ private:
     /// Set the request headers on handle and return the list. Caller frees it.
     curl_slist* addAllHeaders(CURL *handle)
     {
-        curl_slist *list = makeHeaderList(headers);
+        curl_slist *list = makeHeaderList(config.headers);
         scope (failure) curl_slist_free_all(list);
         curl_set_option(handle, CURLOPT_HTTPHEADER, list);
         return list;
@@ -753,10 +764,6 @@ private:
         curl_set_option(curl, CURLOPT_TCP_KEEPALIVE, 1); // forgot what this fixes
         curl_set_option(curl, CURLOPT_FOLLOWLOCATION, cast(c_long)(curlMaxRedirects != 0));
         curl_set_option(curl, CURLOPT_MAXREDIRS, curlMaxRedirects);
-        curl_set_option(curl, CURLOPT_VERBOSE, curlVerbose);
-        curl_set_option(curl, CURLOPT_SSL_VERIFYPEER, curlVerifyPeers);
-        curl_set_option(curl, CURLOPT_SSL_VERIFYHOST, curlVerifyPeers);
-        curl_set_option(curl, CURLOPT_TIMEOUT_MS, curlTimeoutMs);
         curl_set_option(curl, CURLOPT_ERRORBUFFER, error_buffer.ptr);
         
         // Set read function with user pointer
@@ -775,9 +782,10 @@ private:
             acceptEncoding !is null && hasHeader("Accept-Encoding") == false ?
                 acceptEncoding.toStringz() : cast(const(char)*)null);
         
-        // Cookie handling
-        if (cookieFile !is null)
-            curl_set_option(curl, CURLOPT_COOKIEFILE, cookieFile.toStringz());
+        // Cookie handling, the share must be set before applyOptions loads the file
+        if (config.cookieFile !is null)
+            curl_set_option(curl, CURLOPT_SHARE, cast(void*)cookieStore());
+        applyOptions(curl, config);
         if (cookieJar !is null)
             curl_set_option(curl, CURLOPT_COOKIEJAR, cookieJar.toStringz());
         
@@ -788,10 +796,6 @@ private:
             cast(void)curl_easy_setopt(curl, CURLOPT_HTTPHEADER, cast(void*)null);
             curl_slist_free_all(curl_headers);
         }
-        
-        // Set user agent
-        if (userAgent)
-            curl_set_option(curl, CURLOPT_USERAGENT, userAgent.toStringz());
         
         // Perform request
         memorybuf.reset();
