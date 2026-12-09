@@ -1,4 +1,4 @@
-name: Library
+name: Tests
 
 on:
   push:
@@ -9,9 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  GO_HTTPBIN: v2.26.0
+
 jobs:
   Library:
     strategy:
+      fail-fast: false
       matrix:
         os: [ ubuntu-latest, windows-latest ]
         dc: [ dmd-latest, ldc-latest ]
@@ -21,22 +25,73 @@ jobs:
     steps:
     - uses: actions/checkout@v4
     - uses: dlang-community/setup-dlang@4c99aa991ce7d19dd3064de0a4f2f6b2f152e2d7
+      with:
+        compiler: ${{ matrix.dc }}
 
-    - name: 'Test'
-      run: |
-        dub test
-  Client:
+    - name: 'Unittests'
+      run: dub test
+
+    - name: 'Client'
+      run: dub build :client
+
+  Integration:
     strategy:
+      fail-fast: false
       matrix:
         os: [ ubuntu-latest, windows-latest ]
         dc: [ dmd-latest, ldc-latest ]
+        config: [ dynamic, static ]
+        exclude:
+          # curl.se builds ship no MSVC import library
+          - os: windows-latest
+            config: static
 
     runs-on: ${{ matrix.os }}
 
     steps:
     - uses: actions/checkout@v4
     - uses: dlang-community/setup-dlang@4c99aa991ce7d19dd3064de0a4f2f6b2f152e2d7
+      with:
+        compiler: ${{ matrix.dc }}
+    - uses: actions/setup-go@v5
+      with:
+        go-version: stable
+        cache: false
 
-    - name: 'Build'
+    - name: 'libcurl (Linux)'
+      if: runner.os == 'Linux'
       run: |
-        dub build :client
+        sudo apt-get update
+        sudo apt-get install -y libcurl4-openssl-dev
+        curl --version
+
+    # Windows has curl.exe but no libcurl DLL, the official build includes WebSocket support
+    - name: 'libcurl (Windows)'
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        Invoke-WebRequest -Uri "https://curl.se/windows/latest.cgi?p=win64-mingw.zip" -OutFile curl.zip
+        Expand-Archive curl.zip -DestinationPath "$env:RUNNER_TEMP\curl"
+        $bin = (Get-ChildItem "$env:RUNNER_TEMP\curl" -Directory | Select-Object -First 1).FullName + "\bin"
+        Add-Content $env:GITHUB_PATH $bin
+        & "$bin\curl.exe" --version
+
+    - name: 'go-httpbin'
+      run: go install github.com/mccutchen/go-httpbin/v2/cmd/go-httpbin@${{ env.GO_HTTPBIN }}
+
+    - name: 'Integration tests'
+      shell: bash
+      env:
+        HTTPBIN_URL: http://127.0.0.1:8080
+      run: |
+        go-httpbin -host 127.0.0.1 -port 8080 > httpbin.log 2>&1 &
+        for i in $(seq 1 30); do
+          curl -sf "$HTTPBIN_URL/get" > /dev/null && break
+          sleep 1
+        done
+        dub test :tests -c ${{ matrix.config }}
+
+    - name: 'httpbin log'
+      if: failure()
+      shell: bash
+      run: cat httpbin.log || true

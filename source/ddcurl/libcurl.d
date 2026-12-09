@@ -90,6 +90,7 @@ version (DynamicBinding)
     else version (Posix)
     {
         private immutable string[] curlname = [
+            "libcurl.so.4",      // SONAME, always present at runtime
             "libcurl.so.4.8.0",
             "libcurl.so.4.7.0",
             "libcurl.so",
@@ -634,11 +635,26 @@ enum
     CURLWS_PONG       = 1 << 6,
 }
 
+/// Leading fields of curl_version_info_data, stable since the first version. Only read through the pointer.
+struct curl_version_info_data
+{
+    int age;                        /// CURLversion of this struct
+    const(char) *version_;          /// libcurl version, like "8.14.1"
+    uint version_num;               /// 0xXXYYZZ
+    const(char) *host;              /// Build host
+    int features;                   /// CURL_VERSION_* bits
+    const(char) *ssl_version;       /// TLS library, or null
+    c_long ssl_version_num;         /// Unused, always 0
+    const(char) *libz_version;      /// zlib version, or null
+    const(const(char)*) *protocols; /// Supported schemes, null-terminated
+}
+
 version (DynamicBinding)
 {
     extern (C)
     {
         alias fn_curl_version           = const(char)* function();
+        alias fn_curl_version_info      = curl_version_info_data* function(int age);
         alias fn_curl_global_init       = CURLcode function(c_long flags);
         alias fn_curl_slist_append      = curl_slist* function(curl_slist *list, const(char) *string_);
         alias fn_curl_slist_free_all    = void function(curl_slist *list);
@@ -674,6 +690,7 @@ version (DynamicBinding)
     __gshared // D mangled names since DMD exports dynamic symbols
     {
         fn_curl_version         curl_version;
+        fn_curl_version_info    curl_version_info;
         fn_curl_global_init     curl_global_init;
         fn_curl_slist_append    curl_slist_append;
         fn_curl_slist_free_all  curl_slist_free_all;
@@ -715,6 +732,7 @@ version (DynamicBinding)
 
         lib = libraryLoad(curlname);
         libraryBind(lib, cast(void**)&curl_version,        "curl_version");
+        libraryBind(lib, cast(void**)&curl_version_info,   "curl_version_info");
 
         libraryBind(lib, cast(void**)&curl_global_init,    "curl_global_init");
 
@@ -767,6 +785,7 @@ else version (StaticBinding)
     extern (C)
     {
         const(char)* curl_version();
+        curl_version_info_data* curl_version_info(int age);
 
         CURLcode curl_global_init(c_long flags);
 
@@ -858,6 +877,21 @@ string curlVersionFull()
     
     // "libcurl/VERSION other/VERSION" etc.
     return cast(string)fromStringz( curl_version() );
+}
+
+/// True if libcurl lists scheme (like "ws") as supported, ws needs 8.11 or a build with it enabled.
+bool curlHasProtocol(string scheme)
+{
+    curlLoad();
+    curl_version_info_data *info = curl_version_info(0);
+    if (info == null || info.protocols == null)
+        return false;
+    for (const(const(char)*) *p = info.protocols; *p; ++p)
+    {
+        if (fromStringz(*p) == scheme)
+            return true;
+    }
+    return false;
 }
 
 // Internal functions to help setting options

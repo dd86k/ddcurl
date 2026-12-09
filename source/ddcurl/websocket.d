@@ -242,9 +242,11 @@ struct WebSocket
         if (curl == null)
             return 0;
         
+        // Same as close(), never hand curl a null buffer
+        const(void) *ptr = data.length ? cast(const(void)*)data.ptr : "".ptr;
         size_t sendsize;
     Lsend:
-        CURLcode code = curl_ws_send(curl, data.ptr, data.length, &sendsize, 0, flags);
+        CURLcode code = curl_ws_send(curl, ptr, data.length, &sendsize, 0, flags);
         switch (code) {
         case CURLE_OK: break;
         case CURLE_AGAIN:

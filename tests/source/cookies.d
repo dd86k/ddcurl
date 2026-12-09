@@ -1,9 +1,10 @@
 /// Integration tests for cookie support.
-/// Requires network access to httpbin.org.
+/// Requires httpbin, see testenv.
 module cookies;
 
 import ddcurl.http;
 import std.json;
+import testenv;
 
 /// In-memory cookies persist across requests
 unittest
@@ -12,23 +13,24 @@ unittest
     client.enableCookies().setMaxRedirects(5);
 
     // httpbin sets a cookie and redirects to /cookies
-    HTTPResponse r1 = client.get("https://httpbin.org/cookies/set?testcookie=hello123");
+    HTTPResponse r1 = client.get(httpbin("/cookies/set?testcookie=hello123"));
     assert(r1.code == 200, "Expected 200 after redirect");
 
-    JSONValue cookies = parseJSON(r1.text)["cookies"];
+    JSONValue cookies = cookieObject(r1.text);
     assert(cookies["testcookie"].str == "hello123", "Cookie value mismatch");
 
     // Cookie should persist on the next request
-    HTTPResponse r2 = client.get("https://httpbin.org/cookies");
-    JSONValue cookies2 = parseJSON(r2.text)["cookies"];
+    HTTPResponse r2 = client.get(httpbin("/cookies"));
+    JSONValue cookies2 = cookieObject(r2.text);
     assert(cookies2["testcookie"].str == "hello123", "Cookie not persisted across requests");
 }
 
 /// Cookie jar file persists across sessions
 unittest
 {
-    import std.file : exists, remove;
-    enum jarPath = "/tmp/ddcurl_test_cookies.txt";
+    import std.file : exists, remove, tempDir;
+    import std.path : buildPath;
+    string jarPath = buildPath(tempDir, "ddcurl_test_cookies.txt");
 
     if (exists(jarPath))
         remove(jarPath);
@@ -38,7 +40,7 @@ unittest
         scope auto c = new HTTPClient();
         c.setCookieJar(jarPath).setMaxRedirects(5);
 
-        HTTPResponse r = c.get("https://httpbin.org/cookies/set?jarcookie=persisted");
+        HTTPResponse r = c.get(httpbin("/cookies/set?jarcookie=persisted"));
         assert(r.code == 200);
         c.close();
     }
@@ -50,8 +52,8 @@ unittest
         scope auto c = new HTTPClient();
         c.setCookieJar(jarPath).setMaxRedirects(5);
 
-        HTTPResponse r = c.get("https://httpbin.org/cookies");
-        JSONValue cookies = parseJSON(r.text)["cookies"];
+        HTTPResponse r = c.get(httpbin("/cookies"));
+        JSONValue cookies = cookieObject(r.text);
         assert(cookies["jarcookie"].str == "persisted", "Cookie not loaded from jar file");
     }
 
@@ -65,9 +67,9 @@ unittest
     scope auto client = new HTTPClient();
     client.setMaxRedirects(5);
 
-    client.get("https://httpbin.org/cookies/set?ghost=ignored");
+    client.get(httpbin("/cookies/set?ghost=ignored"));
 
-    HTTPResponse r = client.get("https://httpbin.org/cookies");
-    JSONValue cookies = parseJSON(r.text)["cookies"];
+    HTTPResponse r = client.get(httpbin("/cookies"));
+    JSONValue cookies = cookieObject(r.text);
     assert(cookies.object.length == 0, "Cookies should be empty when disabled");
 }

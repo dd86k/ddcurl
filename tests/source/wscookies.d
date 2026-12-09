@@ -8,6 +8,13 @@ import localserver;
 /// A cookie set over HTTP is sent with the WebSocket handshake.
 unittest
 {
+    import std.stdio : stderr;
+    if (curlHasProtocol("ws") == false)
+    {
+        stderr.writeln("wscookies: skipped, libcurl lacks ws support");
+        return;
+    }
+
     LocalServer server = new LocalServer([
         "HTTP/1.1 200 OK\r\nSet-Cookie: sid=42\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         // Refuse the upgrade, only the handshake request matters

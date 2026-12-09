@@ -1,9 +1,10 @@
 /// Integration tests for request header handling.
-/// Requires network access to httpbin.org.
+/// Requires httpbin, see testenv.
 module headers;
 
 import ddcurl.http;
 import std.json;
+import testenv;
 
 /// Removing a header on a reused handle must not re-send it.
 ///
@@ -18,20 +19,17 @@ unittest
 
     // First request carries a custom header.
     client.addHeader("X-Ddcurl-Test", "present");
-    HTTPResponse r1 = client.get("https://httpbin.org/headers");
+    HTTPResponse r1 = client.get(httpbin("/headers"));
     assert(r1.code == 200, "Expected 200 for first request");
 
-    JSONValue h1 = parseJSON(r1.text)["headers"];
-    assert("X-Ddcurl-Test" in h1.object, "Custom header should be sent on first request");
-    assert(h1["X-Ddcurl-Test"].str == "present", "Custom header value mismatch");
+    assert(headerValue(r1.text, "X-Ddcurl-Test") == "present", "Custom header missing on first request");
 
     // Remove it, then reuse the same handle for a header-less request.
     client.removeHeader("X-Ddcurl-Test");
-    HTTPResponse r2 = client.get("https://httpbin.org/headers");
+    HTTPResponse r2 = client.get(httpbin("/headers"));
     assert(r2.code == 200, "Expected 200 for second request");
 
-    JSONValue h2 = parseJSON(r2.text)["headers"];
-    assert(("X-Ddcurl-Test" in h2.object) is null,
+    assert(headerValue(r2.text, "X-Ddcurl-Test") is null,
         "Removed header must not be re-sent from the freed slist");
 }
 
@@ -44,9 +42,9 @@ unittest
     scope auto client = new HTTPClient();
     client.addHeader("X-Ddcurl-Long", token);
 
-    HTTPResponse r = client.get("https://httpbin.org/headers");
+    HTTPResponse r = client.get(httpbin("/headers"));
     assert(r.code == 200);
-    assert(parseJSON(r.text)["headers"]["X-Ddcurl-Long"].str == token,
+    assert(headerValue(r.text, "X-Ddcurl-Long") == token,
         "Long header value mismatch");
 }
 
@@ -72,7 +70,7 @@ unittest
         catch (Exception) threw = true;
         assert(threw, method ~ " to .invalid should fail");
 
-        HTTPResponse r = client.get("https://httpbin.org/anything");
+        HTTPResponse r = client.get(httpbin("/anything"));
         assert(r.code == 200);
         assert(r.text.length, "GET after failed " ~ method ~ " has no body");
         assert(parseJSON(r.text)["method"].str == "GET",
@@ -86,7 +84,7 @@ unittest
     HTTPClient client = new HTTPClient();
     scope (exit) client.close();
     
-    HTTPResponse r1 = client.get("https://httpbin.org/response-headers?X-Dup=a&X-Dup=b");
+    HTTPResponse r1 = client.get(httpbin("/response-headers?X-Dup=a&X-Dup=b"));
     assert(r1.code == 200);
     assert(r1.headers.getAll("x-dup") == [ "a", "b" ], "Repeated header lost");
     assert(r1.headers["X-DUP"] == "a");
@@ -94,7 +92,7 @@ unittest
     assert(("Nope" in r1.headers) == null);
     
     // Hop 1 is a 302 with Location, the final 200 has none
-    HTTPResponse r2 = client.get("https://httpbin.org/redirect/1");
+    HTTPResponse r2 = client.get(httpbin("/redirect/1"));
     assert(r2.code == 200);
     assert(("Location" in r2.headers) == null, "Redirect hop headers leaked");
     assert(r2.headers.getAll("Content-Type").length == 1, "Headers from several hops");

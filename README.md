@@ -118,7 +118,7 @@ while (ws.active())
         writeln(cast(string)msg.data);
         break;
     case WebSocketStatus.timedOut: // idle, partial frames are kept
-        ws.send(`{"op":"heartbeat"}`);
+        ws.send(null, CURLWS_PING);
         break;
     case WebSocketStatus.closed:
         writeln("closed: ", msg.closeCode);
