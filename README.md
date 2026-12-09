@@ -10,16 +10,26 @@ High-level HTTP/WebSocket client for D using libcurl, imitating .NET HTTPClient.
 
 # Install
 
-Not on the dub registry yet, add it as a git dependency:
+```sh
+dub add ddcurl
+```
+
+Or in `dub.sdl`:
 
 ```sdl
-dependency "ddcurl" repository="git+https://github.com/dd86k/ddcurl.git" version="<commit>"
+dependency "ddcurl" version="~>1.0"
 ```
 
 | Configuration | Notes |
 |---|---|
 | `dynamic` (default) | Loads libcurl at runtime with ddloader |
 | `static` | Links against libcurl (`curl` on POSIX, `libcurl-x64`/`libcurl-arm64` on Windows) |
+
+To link statically:
+
+```sdl
+subConfiguration "ddcurl" "static"
+```
 
 # Usage
 
@@ -143,6 +153,15 @@ under `Protocols:` in `curl --version`.
 dub test                    # unittests
 dub test :tests             # integration tests, needs network
 dub test :tests -c static
+```
+
+Integration tests use httpbin.org and echo.websocket.org by default. Set
+`HTTPBIN_URL` to use a local [go-httpbin](https://github.com/mccutchen/go-httpbin)
+instead, as CI does:
+
+```sh
+go-httpbin -port 8080 &
+HTTPBIN_URL=http://127.0.0.1:8080 dub test :tests
 ```
 
 # License
