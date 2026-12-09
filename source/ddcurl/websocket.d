@@ -42,7 +42,7 @@ enum WebSocketStatus
 /// Result of a WebSocket.receive call.
 struct WebSocketMessage
 {
-    /// Received bytes. Non-null only when status is WebSocketStatus.data.
+    /// Received bytes, owned by the caller. Non-null only when status is WebSocketStatus.data.
     ubyte[] data;
     /// Why receive returned.
     WebSocketStatus status;
@@ -207,8 +207,8 @@ struct WebSocket
             goto Lread;
         }
 
-        // Complete frame: hand it over and reset for the next one.
-        ubyte[] data = cast(ubyte[])buffer[0..recvTotal];
+        // Complete frame, copied since buffer is reused by the next receive
+        ubyte[] data = (cast(ubyte*)buffer)[0..recvTotal].dup;
         recvTotal = 0;
         return WebSocketMessage(data, WebSocketStatus.data);
     }
@@ -366,9 +366,6 @@ private:
         return ret > 0;
     }
 }
-
-/// Old alias for WebSocket.
-alias WebSocketConnection = WebSocket;
 
 /// High-level representation of a WebSocket client.
 class WebSocketClient

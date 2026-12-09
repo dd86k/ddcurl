@@ -292,9 +292,9 @@ class HTTPClient
         return this;
     }
     
-    /// Set the timeout.
+    /// Set the timeout for a whole request, connection and transfer included.
     /// Params:
-    ///   ms = Timeout in milliseconds. 0 for no timeouts.
+    ///   ms = Timeout in milliseconds, 0 for none. Default is 30 seconds.
     typeof(this) setTimeout(long ms)
     {
         curlTimeoutMs = cast(c_long)ms;
@@ -689,7 +689,7 @@ private:
 
     c_long curlVerbose;
     c_long curlMaxRedirects = 5;
-    c_long curlTimeoutMs = 10_000;
+    c_long curlTimeoutMs = 30_000;
     c_long curlVerifyPeers = 1;
     string acceptEncoding = ""; // null = disabled, "" = every supported encoding
     MemoryBuffer memorybuf;
@@ -712,17 +712,13 @@ private:
         curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*)null);
     }
     
-    // Get the actual full path
+    /// Full URL for suffix joined to the base URL, throws if both are empty.
     string canonicalPath(string suffix)
     {
-        if (baseUrl && suffix) // BaseURL + Suffix = Full URL
-            return baseUrl ~ suffix;
-        else if (suffix) // Suffix only = Full URL
-            return suffix;
-        else if (baseUrl) // BaseUrl = Full URL
-            return baseUrl;
-        else // Neither is set
+        string url = joinUrl(baseUrl, suffix);
+        if (url.length == 0)
             throw new Exception("Path is empty and BaseURL is unset");
+        return url;
     }
     
     // Check if a request header was set, regardless of its casing

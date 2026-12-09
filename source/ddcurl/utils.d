@@ -96,6 +96,33 @@ curl_slist* makeHeaderList(string[string] headers)
     }
     return list;
 }
+
+/// Join base and path with exactly one slash between them, path wins if it has a scheme or base is empty.
+package
+string joinUrl(string base, string path)
+{
+    import std.string : indexOf, stripLeft, stripRight;
+    
+    if (path.length == 0)
+        return base;
+    if (base.length == 0 || indexOf(path, "://") >= 0)
+        return path;
+    // Query or fragment attach directly
+    if (path[0] == '?' || path[0] == '#')
+        return base ~ path;
+    return stripRight(base, "/") ~ '/' ~ stripLeft(path, "/");
+}
+unittest
+{
+    assert(joinUrl("https://x/api",  "users")    == "https://x/api/users");
+    assert(joinUrl("https://x/api/", "/users")   == "https://x/api/users");
+    assert(joinUrl("https://x/api/", "users")    == "https://x/api/users");
+    assert(joinUrl("https://x/api",  "/users/")  == "https://x/api/users/");
+    assert(joinUrl("https://x/api",  "?q=1")     == "https://x/api?q=1");
+    assert(joinUrl("https://x/api",  "https://y/z") == "https://y/z");
+    assert(joinUrl("https://x/api",  null)       == "https://x/api");
+    assert(joinUrl(null,             "https://y") == "https://y");
+}
 // Initial append
 unittest
 {
