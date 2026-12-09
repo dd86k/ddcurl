@@ -412,7 +412,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("GET %s", canon);
+        logDebug("GET %s", canon);
         
         prepareHandle();
         
@@ -430,7 +430,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("POST %s (%u bytes)", canon, payload.length);
+        logDebug("POST %s (%u bytes)", canon, payload.length);
 
         prepareHandle();
 
@@ -474,7 +474,7 @@ class HTTPClient
 
         string canon = canonicalPath(path);
 
-        logDebugging("POST %s (multipart, %u parts)", canon, form.parts.length);
+        logDebug("POST %s (multipart, %u parts)", canon, form.parts.length);
 
         prepareHandle();
 
@@ -539,7 +539,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("PUT %s (%u bytes)", canon, payload.length);
+        logDebug("PUT %s (%u bytes)", canon, payload.length);
 
         prepareHandle();
 
@@ -567,7 +567,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("PATCH %s (%u bytes)", canon, payload.length);
+        logDebug("PATCH %s (%u bytes)", canon, payload.length);
 
         prepareHandle();
 
@@ -594,7 +594,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("DELETE %s", canon);
+        logDebug("DELETE %s", canon);
 
         prepareHandle();
 
@@ -611,7 +611,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("HEAD %s", canon);
+        logDebug("HEAD %s", canon);
 
         prepareHandle();
 
@@ -628,7 +628,7 @@ class HTTPClient
     {
         string canon = canonicalPath(path);
 
-        logDebugging("OPTIONS %s", canon);
+        logDebug("OPTIONS %s", canon);
 
         prepareHandle();
 
