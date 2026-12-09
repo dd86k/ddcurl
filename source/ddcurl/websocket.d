@@ -475,21 +475,3 @@ class WebSocketClient
 private:
     ConnectOptions options;
 }
-
-version (none)
-unittest
-{
-    static immutable string wsurl = "wss://echo.websocket.org"; // echos whatever sent
-    WebSocketClient wsclient = new WebSocketClient();
-    WebSocket ws = wsclient.connect(wsurl);
-    
-    writeln("ws init: ", cast(string)ws.receive().data);
-
-    writeln("ws sending: ", "test hello");
-    ws.send("test hello");
-
-    Thread.sleep(1.seconds);
-
-    writeln("ws receiving: ", cast(string)ws.receive().data);
-    ws.close();
-}

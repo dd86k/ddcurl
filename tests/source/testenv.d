@@ -36,3 +36,19 @@ JSONValue cookieObject(string body)
     }
     return j;
 }
+
+/// URL of a WebSocket echo service, go-httpbin's when HTTPBIN_URL is set, or echo.websocket.org.
+string wsEcho()
+{
+    import std.algorithm.searching : startsWith;
+    import std.process : environment;
+    import std.string : stripRight;
+    string base = environment.get("HTTPBIN_URL");
+    if (base is null)
+        return "wss://echo.websocket.org";
+    base = stripRight(base, "/");
+    // http to ws, https to wss
+    if (base.startsWith("http"))
+        base = "ws" ~ base["http".length..$];
+    return base ~ "/websocket/echo";
+}

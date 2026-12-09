@@ -1,6 +1,6 @@
 module ddcurl;
 
-enum DDCURL_VERSION = "0.0.0";
+enum DDCURL_VERSION = "1.0.0";
 
 public import ddcurl.http;
 public import ddcurl.websocket;
