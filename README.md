@@ -1,44 +1,150 @@
-High-level HTTP/WebSocket client using libcurl.
+High-level HTTP/WebSocket client for D using libcurl, imitating .NET HTTPClient.
 
-Mostly for personal use.
+- One persistent curl handle per client, connections are reused
+- Base URL, default headers, user agent, redirects, compression
+- Form, multipart, and raw bodies
+- Cookies in memory or in a jar file, shared with WebSockets
+- Total, connect, and stall timeouts (30 s total by default)
+- WebSockets with poll-based receive and idle timeouts
+- Detailed errors through `CurlException`
 
-# Transports
+# Install
 
-| Name | Depends on | Notes |
-|---|---|---|
-| HTTPClient | libcurl | |
-| WebSocketClient | libcurl | |
+Not on the dub registry yet, add it as a git dependency:
 
-## libcurl
+```sdl
+dependency "ddcurl" repository="git+https://github.com/dd86k/ddcurl.git" version="<commit>"
+```
 
-WebSocket support in libcurl started with version 7.86, marked as experimental.
-Most operating systems does not include it when compiling, and thus could be unavaialble.
+| Configuration | Notes |
+|---|---|
+| `dynamic` (default) | Loads libcurl at runtime with ddloader |
+| `static` | Links against libcurl (`curl` on POSIX, `libcurl-x64`/`libcurl-arm64` on Windows) |
 
-Version 8.11 made WebSocket support official, and should have it available by default.
+# Usage
 
-Those that were checked are listed below. libcurl versions below 7.86 are not listed.
-WebSocket support will be listed in `curl --version`.
+## HTTP
 
-Last checked: 2025-04-26
+```d
+import ddcurl;
+import std.stdio : writeln;
 
-| OS | Version | libcurl | WebSockets? |
-|---|---|---|---|
-| Alpine | 3.18 | 8.9.0 | yes |
-| Alpine | 3.19 | 8.12.1 | yes |
-| Atrix (Arch) | | 8.13.0 | yes |
-| CentOS | 10-Stream | 8.12.1 | yes |
-| Debian | 12 | 7.88.1 | no |
-| Fedora | 39 | 8.2.1 | no |
-| Fedora | 40 | 8.6.0 | yes |
-| Fedora | 41 | 8.9.1 | yes |
-| FreeBSD | 13 | 8.9.1 | no |
-| FreeBSD | 14 | 8.12.1 | yes |
-| NetBSD | 9 | 8.8.0 | no |
-| NetBSD | 10 | 8.12.1 | yes |
-| OpenBSD | 7.7 | 8.13.0 | yes |
-| OpenSUSE Leap | 15.6 | 8.6.0 | no |
-| OpenSUSE Tumbleweed | | 8.13.0 | yes |
-| Rocky Linux | 9 | 7.76.1 | no |
-| Salix (Slackware) | 15.0 | 8.13.0 | yes |
-| Ubuntu | 24.04 | 8.5.0 | no |
-| Void Linux | | 8.9.1 | yes |
+void main()
+{
+    HTTPClient client = new HTTPClient();
+    scope (exit) client.close();
+
+    client
+        .setBaseUrl("https://api.example.com/v1")
+        .setUserAgent("myapp/1.0")
+        .addHeader("Authorization", "Bearer token")
+        .setConnectTimeout(5_000)  // ms
+        .setStallTimeout(30);      // abort after 30 s under 1 B/s
+
+    // Relative paths join onto the base URL, full URLs replace it
+    HTTPResponse r = client.get("users/42");
+    if (r.code != 200)
+        throw new Exception("unexpected status");
+    writeln(r.text);
+    writeln(r.headers.get("content-type"));
+
+    // URL-encoded form
+    HTTPPostData form = new HTTPPostData();
+    form.add("name", "dd");
+    form.add("age", 30);
+    client.post("users", form.toString());
+
+    // JSON or any other raw body
+    client.addHeader("Content-Type", "application/json");
+    client.put("users/42", `{"name":"dd"}`);
+    client.removeHeader("Content-Type");
+
+    // Multipart
+    ubyte[] png = [0x89, 'P', 'N', 'G'];
+    client.postMultipart("avatar",
+        new MultipartForm()
+            .addField("user", "42")
+            .addFile("file", "me.png", "image/png", png));
+}
+```
+
+`get`, `post`, `put`, `patch`, `del`, `head`, and `options` all return an
+`HTTPResponse`. A non-2xx status is not an error, check `code`.
+Transport failures throw `CurlException`:
+
+```d
+try client.get("http://ddcurl.invalid/");
+catch (CurlException ex)
+    writeln(ex.msg); // Could not resolve host: ddcurl.invalid (code: 6)
+```
+
+## Cookies
+
+```d
+client.enableCookies();           // in memory
+client.setCookieJar("cookies.txt"); // or persisted, written on close()
+client.flushCookies();            // write the jar now
+```
+
+## WebSocket
+
+From an `HTTPClient`, which reuses its base URL, headers, timeouts, and cookies:
+
+```d
+WebSocket ws = client.connectSocket("wss://echo.example.com/");
+```
+
+Or standalone:
+
+```d
+WebSocket ws = new WebSocketClient()
+    .addHeader("Authorization", "Bearer token")
+    .setConnectTimeout(5_000)
+    .connect("wss://echo.example.com/");
+```
+
+Then:
+
+```d
+ws.setPollTimeout(10_000);
+ws.send("hello");
+
+while (ws.active())
+{
+    WebSocketMessage msg = ws.receive();
+    final switch (msg.status)
+    {
+    case WebSocketStatus.data:
+        writeln(cast(string)msg.data);
+        break;
+    case WebSocketStatus.timedOut: // idle, partial frames are kept
+        ws.send(`{"op":"heartbeat"}`);
+        break;
+    case WebSocketStatus.closed:
+        writeln("closed: ", msg.closeCode);
+        return;
+    }
+}
+```
+
+`WebSocket` is not copyable and closes on scope exit.
+
+NOTE: `HTTPClient` and `WebSocket` are not thread-safe, use one per thread.
+
+# libcurl
+
+WebSocket support needs libcurl 8.11 or later, or an older build with WebSocket
+support enabled (experimental since 7.86). Check that `ws` and `wss` appear
+under `Protocols:` in `curl --version`.
+
+# Tests
+
+```sh
+dub test                    # unittests
+dub test :tests             # integration tests, needs network
+dub test :tests -c static
+```
+
+# License
+
+ISC
