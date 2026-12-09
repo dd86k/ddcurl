@@ -79,3 +79,23 @@ unittest
             "GET after failed " ~ method ~ " used the wrong method");
     }
 }
+
+/// Response headers: repeated fields kept, names matched without case, redirect hops dropped.
+unittest
+{
+    HTTPClient client = new HTTPClient();
+    scope (exit) client.close();
+    
+    HTTPResponse r1 = client.get("https://httpbin.org/response-headers?X-Dup=a&X-Dup=b");
+    assert(r1.code == 200);
+    assert(r1.headers.getAll("x-dup") == [ "a", "b" ], "Repeated header lost");
+    assert(r1.headers["X-DUP"] == "a");
+    assert(r1.headers.get("content-type") != null, "Lookup should ignore case");
+    assert(("Nope" in r1.headers) == null);
+    
+    // Hop 1 is a 302 with Location, the final 200 has none
+    HTTPResponse r2 = client.get("https://httpbin.org/redirect/1");
+    assert(r2.code == 200);
+    assert(("Location" in r2.headers) == null, "Redirect hop headers leaked");
+    assert(r2.headers.getAll("Content-Type").length == 1, "Headers from several hops");
+}

@@ -312,7 +312,7 @@ private:
     size_t bufsize;
     size_t recvTotal; // Bytes of the in-progress frame; persists across receive() calls
     int status;
-    int sockfd = -1;
+    curl_socket_t sockfd = CURL_SOCKET_BAD;
     int pollTimeout = 10_000;
     
     version (Windows)
@@ -331,16 +331,17 @@ private:
         alias syspoll = poll;
     }
     
-    // Get the underlying socket fd from curl via CURLINFO_ACTIVESOCKET
-    int getSocket()
+    /// Underlying socket of the connection, for poll.
+    curl_socket_t getSocket()
     {
-        long sockfd;
+        // NOTE: Must be curl_socket_t, curl writes an int on POSIX
+        curl_socket_t sockfd = CURL_SOCKET_BAD;
         CURLcode code = curl_easy_getinfo(curl, CURLINFO_ACTIVESOCKET, &sockfd);
         if (code)
             throw new CurlException(code);
-        if (sockfd == -1)
+        if (sockfd == CURL_SOCKET_BAD)
             throw new CurlException("No active socket");
-        return cast(int)sockfd;
+        return sockfd;
     }
     
     // Poll the socket until it is ready for the given events (POLLIN or POLLOUT).

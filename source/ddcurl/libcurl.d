@@ -104,6 +104,18 @@ struct curl_mimepart; // @suppress(dscanner.style.phobos_naming_convention)
 
 alias curl_off_t = long;
 
+version (Windows)
+{
+    import core.sys.windows.winsock2 : SOCKET, INVALID_SOCKET;
+    alias curl_socket_t = SOCKET; /// Native socket handle.
+    enum curl_socket_t CURL_SOCKET_BAD = INVALID_SOCKET; /// No socket.
+}
+else
+{
+    alias curl_socket_t = int; /// Native socket handle.
+    enum curl_socket_t CURL_SOCKET_BAD = -1; /// No socket.
+}
+
 enum size_t CURL_ZERO_TERMINATED = cast(size_t)-1;
 
 struct curl_ws_frame // @suppress(dscanner.style.phobos_naming_convention)

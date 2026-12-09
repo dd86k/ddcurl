@@ -5,7 +5,9 @@ import core.stdc.config : c_long;
 import std.outbuffer;
 import std.uri;
 import std.string;
+import std.algorithm.searching : startsWith;
 import std.json;
+import std.conv : to;
 import std.concurrency;
 import ddcurl.libcurl;
 import ddcurl.utils;
@@ -21,6 +23,7 @@ immutable
 // Basic HTTP client using libcurl
 //
 
+/// Builder for an application/x-www-form-urlencoded body, names and values are percent-encoded.
 class HTTPPostData
 {
     this()
@@ -28,32 +31,30 @@ class HTTPPostData
         buffer = new OutBuffer();
     }
     
+    /// Add a text field.
     void add(string name, string value)
     {
         if (buffer.offset) buffer.write('&');
-        buffer.write(name);
+        buffer.write(encodeComponent(name));
         buffer.write('=');
-        buffer.write(value);
+        buffer.write(encodeComponent(value));
     }
+    /// Add an unsigned integer field.
     void add(string name, ulong value)
     {
-        if (buffer.offset) buffer.write('&');
-        buffer.write(name);
-        buffer.write('=');
-        buffer.writef("%u", value);
+        add(name, value.to!string);
     }
+    /// Add an integer field.
     void add(string name, int value)
     {
-        if (buffer.offset) buffer.write('&');
-        buffer.write(name);
-        buffer.write('=');
-        buffer.writef("%d", value);
+        add(name, value.to!string);
     }
 
+    /// Encoded body.
     override
     string toString() const
     {
-        return cast(string)buffer.toBytes();
+        return (cast(const(char)[])buffer.toBytes()).idup;
     }
     
 private:
@@ -109,11 +110,94 @@ package:
     MimePart[] parts;
 }
 
+/// Response header fields of the final response, in arrival order, names matched without regard to case.
+struct HTTPHeaders
+{
+    /// One header field.
+    struct Field
+    {
+        string name;  /// Name as sent by the server.
+        string value; /// Value, surrounding whitespace removed.
+    }
+    
+    /// Value of the first field called name, or null.
+    string get(string name) const
+    {
+        foreach (ref const(Field) f; fields)
+        {
+            if (icmp(f.name, name) == 0)
+                return f.value;
+        }
+        return null;
+    }
+    
+    /// Values of every field called name in order, for repeated fields like Set-Cookie.
+    string[] getAll(string name) const
+    {
+        string[] values;
+        foreach (ref const(Field) f; fields)
+        {
+            if (icmp(f.name, name) == 0)
+                values ~= f.value;
+        }
+        return values;
+    }
+    
+    /// Pointer to the first value of name, or null.
+    const(string)* opBinaryRight(string op : "in")(string name) const
+    {
+        foreach (ref const(Field) f; fields)
+        {
+            if (icmp(f.name, name) == 0)
+                return &f.value;
+        }
+        return null;
+    }
+    
+    /// First value of name, throws RangeError if missing.
+    string opIndex(string name, string _file = __FILE__, size_t _line = __LINE__) const
+    {
+        import core.exception : RangeError;
+        const(string) *value = name in this;
+        if (value == null)
+            throw new RangeError(_file, _line);
+        return *value;
+    }
+    
+    /// Iterate over name and value of each field in arrival order.
+    int opApply(scope int delegate(string name, string value) dg) const
+    {
+        foreach (ref const(Field) f; fields)
+        {
+            int r = dg(f.name, f.value);
+            if (r)
+                return r;
+        }
+        return 0;
+    }
+    
+    /// Number of fields, repeated names counted each time.
+    size_t length() const
+    {
+        return fields.length;
+    }
+    
+package:
+    Field[] fields;
+    
+    /// Drop fields of an earlier response, like a redirect or 100 Continue.
+    void clear()
+    {
+        // Not reused, an earlier HTTPResponse may still hold the array
+        fields = null;
+    }
+}
+
 struct HTTPResponse
 {
     int code;
     string text;
-    string[string] headers; /// Response headers (original casing preserved).
+    HTTPHeaders headers; /// Response headers of the final response.
 
     /// Response body as raw bytes. The body is stored as-is; this is a
     /// reinterpreting slice for binary responses (images, archives, etc.).
@@ -609,7 +693,7 @@ private:
     c_long curlVerifyPeers = 1;
     string acceptEncoding = ""; // null = disabled, "" = every supported encoding
     MemoryBuffer memorybuf;
-    string[string] respHeaders; // Collected during send().
+    HTTPHeaders respHeaders; // Collected during send()
     
     /// Create the persistent handle if needed and clear method options left by the last request.
     void prepareHandle()
@@ -715,7 +799,7 @@ private:
         
         // Perform request
         memorybuf.reset();
-        respHeaders = null;
+        respHeaders.clear();
         CURLcode code = curl_easy_perform(curl);
         if (code)
             throw new CurlException(code);
@@ -753,7 +837,7 @@ size_t readResponse(void *ptr, size_t size, size_t nmemb, void *userdata)
     return realsize;
 }
 
-/// Called once per response header line (including status line and trailing CRLF).
+/// Collect one response header line into the client, a status line starts a new response.
 private
 extern (C)
 size_t readHeader(void *ptr, size_t size, size_t nmemb, void *userdata)
@@ -764,26 +848,21 @@ size_t readHeader(void *ptr, size_t size, size_t nmemb, void *userdata)
     size_t realsize = size * nmemb;
     HTTPClient client = cast(HTTPClient)userdata;
     
-    import std.string : indexOf, stripRight;
-
-    const(char)[] line = (cast(const(char)*)ptr)[0 .. realsize];
+    const(char)[] line = stripRight((cast(const(char)*)ptr)[0 .. realsize]);
     
-    line = stripRight(line); // // Strip trailing \r\n.
-
-    // Skip empty lines and HTTP status lines (e.g. "HTTP/1.1 200 OK").
-    if (line.length == 0 || (line.length >= 5 && line[0 .. 5] == "HTTP/"))
+    // Status line of each hop (redirect, 100 Continue, proxy CONNECT)
+    if (line.startsWith("HTTP/"))
+    {
+        client.respHeaders.clear();
         return realsize;
-
-    // Find ": " separator.
+    }
+    
     ptrdiff_t colon = indexOf(line, ':');
     if (colon <= 0)
         return realsize;
-
-    // Value starts after ": " (skip colon and optional space).
-    size_t vstart = colon + 1;
-    if (vstart < line.length && line[vstart] == ' ')
-        vstart++;
-
-    client.respHeaders[line[0 .. colon].idup] = line[vstart .. $].idup;
+    
+    client.respHeaders.fields ~= HTTPHeaders.Field(
+        line[0 .. colon].idup,
+        strip(line[colon + 1 .. $]).idup);
     return realsize;
 }
