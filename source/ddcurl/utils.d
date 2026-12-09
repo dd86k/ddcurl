@@ -2,6 +2,7 @@ module ddcurl.utils;
 
 import core.stdc.string : memcpy;
 import core.stdc.stdlib : malloc, realloc, free;
+import ddcurl.libcurl;
 import ddlogger;
 
 package
@@ -70,10 +71,30 @@ struct MemoryBuffer
         buffer = null;
     }
     
-    string toString() const
+    /// Buffer contents, only valid until the next reset, append, or close.
+    const(char)[] toString() const
     {
-        return (cast(immutable(char)*)buffer)[0..length];
+        return (cast(const(char)*)buffer)[0..length];
     }
+}
+
+/// Build a curl header list from name/value pairs, or null if empty. Caller frees it.
+package
+curl_slist* makeHeaderList(string[string] headers)
+{
+    curl_slist *list;
+    foreach (string name, string value; headers)
+    {
+        // curl copies the string
+        curl_slist *temp = curl_slist_append(list, (name ~ ": " ~ value ~ '\0').ptr);
+        if (temp == null)
+        {
+            curl_slist_free_all(list);
+            throw new CurlException("curl_slist_append failed");
+        }
+        list = temp;
+    }
+    return list;
 }
 // Initial append
 unittest

@@ -4,7 +4,6 @@ module ddcurl.http;
 import core.stdc.config : c_long;
 import std.outbuffer;
 import std.uri;
-import std.format;
 import std.string;
 import std.json;
 import std.concurrency;
@@ -299,9 +298,7 @@ class HTTPClient
 
         logDebugging("GET %s", canon);
         
-        initHandle();
-        // Helps when previous call was a POST
-        curl_set_option(curl, CURLOPT_POST, 0);
+        prepareHandle();
         
         return send(canon);
     }
@@ -319,7 +316,7 @@ class HTTPClient
 
         logDebugging("POST %s (%u bytes)", canon, payload.length);
 
-        initHandle();
+        prepareHandle();
 
         // Set POST option
         curl_set_option(curl, CURLOPT_POST, 1);
@@ -363,7 +360,7 @@ class HTTPClient
 
         logDebugging("POST %s (multipart, %u parts)", canon, form.parts.length);
 
-        initHandle();
+        prepareHandle();
 
         curl_mime *mime = curl_mime_init(curl);
         if (mime == null)
@@ -412,7 +409,6 @@ class HTTPClient
         }
 
         // CURLOPT_MIMEPOST implies POST
-        curl_set_option(curl, CURLOPT_POST, 0);
         curl_set_option(curl, CURLOPT_MIMEPOST, mime);
 
         return send(canon);
@@ -429,9 +425,8 @@ class HTTPClient
 
         logDebugging("PUT %s (%u bytes)", canon, payload.length);
 
-        initHandle();
+        prepareHandle();
 
-        curl_set_option(curl, CURLOPT_POST, 0);
         curl_set_option(curl, CURLOPT_CUSTOMREQUEST, "PUT".ptr);
 
         if (payload)
@@ -444,9 +439,7 @@ class HTTPClient
             curl_set_option(curl, CURLOPT_POSTFIELDSIZE, 0);
         }
 
-        HTTPResponse response = send(canon);
-        curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*) null);
-        return response;
+        return send(canon);
     }
 
     /// Perform a PATCH request.
@@ -460,9 +453,8 @@ class HTTPClient
 
         logDebugging("PATCH %s (%u bytes)", canon, payload.length);
 
-        initHandle();
+        prepareHandle();
 
-        curl_set_option(curl, CURLOPT_POST, 0);
         curl_set_option(curl, CURLOPT_CUSTOMREQUEST, "PATCH".ptr);
 
         if (payload)
@@ -475,9 +467,7 @@ class HTTPClient
             curl_set_option(curl, CURLOPT_POSTFIELDSIZE, 0);
         }
 
-        HTTPResponse response = send(canon);
-        curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*) null);
-        return response;
+        return send(canon);
     }
 
     /// Perform a DELETE request.
@@ -490,14 +480,11 @@ class HTTPClient
 
         logDebugging("DELETE %s", canon);
 
-        initHandle();
+        prepareHandle();
 
-        curl_set_option(curl, CURLOPT_POST, 0);
         curl_set_option(curl, CURLOPT_CUSTOMREQUEST, "DELETE".ptr);
 
-        HTTPResponse response = send(canon);
-        curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*) null);
-        return response;
+        return send(canon);
     }
 
     /// Perform a HEAD request.
@@ -510,14 +497,11 @@ class HTTPClient
 
         logDebugging("HEAD %s", canon);
 
-        initHandle();
+        prepareHandle();
 
-        curl_set_option(curl, CURLOPT_POST, 0);
         curl_set_option(curl, CURLOPT_NOBODY, 1);
 
-        HTTPResponse response = send(canon);
-        curl_set_option(curl, CURLOPT_NOBODY, 0);
-        return response;
+        return send(canon);
     }
 
     /// Perform an OPTIONS request.
@@ -530,14 +514,11 @@ class HTTPClient
 
         logDebugging("OPTIONS %s", canon);
 
-        initHandle();
+        prepareHandle();
 
-        curl_set_option(curl, CURLOPT_POST, 0);
         curl_set_option(curl, CURLOPT_CUSTOMREQUEST, "OPTIONS".ptr);
 
-        HTTPResponse response = send(canon);
-        curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*) null);
-        return response;
+        return send(canon);
     }
 
     // perform a post request with an associative array payload
@@ -585,6 +566,7 @@ class HTTPClient
         CURL *wscurl = curl_easy_init();
         if (wscurl == null)
             throw new CurlException("curl_easy_init failed");
+        scope (failure) curl_easy_cleanup(wscurl);
         
         // Merge base path if available
         string path = canonicalPath(url);
@@ -599,6 +581,7 @@ class HTTPClient
         
         // Add headers
         curl_slist *curl_headers = addAllHeaders(wscurl);
+        scope (failure) curl_slist_free_all(curl_headers);
         
         // Perform HTTP call, curl manages the upgrade
         CURLcode code = curl_easy_perform(wscurl);
@@ -628,8 +611,8 @@ private:
     MemoryBuffer memorybuf;
     string[string] respHeaders; // Collected during send().
     
-    // Initialize the persistent curl handle (lazy)
-    void initHandle()
+    /// Create the persistent handle if needed and clear method options left by the last request.
+    void prepareHandle()
     {
         if (curl == null)
         {
@@ -637,6 +620,12 @@ private:
             if (curl == null)
                 throw new CurlException("curl_easy_init returned null");
         }
+        
+        // NOTE: Order matters. NOBODY=0 turns HEAD back into GET,
+        //       then POST=0 does the same for POST.
+        curl_set_option(curl, CURLOPT_NOBODY, 0);
+        curl_set_option(curl, CURLOPT_POST, 0);
+        curl_set_option(curl, CURLOPT_CUSTOMREQUEST, cast(const(char)*)null);
     }
     
     // Get the actual full path
@@ -663,44 +652,13 @@ private:
         return false;
     }
     
-    // Add headers and return slist to be freed later
+    /// Set the request headers on handle and return the list. Caller frees it.
     curl_slist* addAllHeaders(CURL *handle)
     {
-        // No headers to add, nothing to free later. Still clear the option:
-        // the handle is persistent and reused, and send() frees the previous
-        // request's slist after each perform. Leaving CURLOPT_HTTPHEADER
-        // pointing at that freed slist is a use-after-free that re-sends stale
-        // headers, so explicitly drop any custom headers here.
-        if (headers.length == 0)
-        {
-            curl_set_option(handle, CURLOPT_HTTPHEADER, cast(void*)null);
-            return null;
-        }
-        
-        // Required
-        curl_set_option(handle, CURLOPT_ERRORBUFFER, error_buffer.ptr);
-        
-        curl_slist *curl_headers;
-        foreach (key, value; headers)
-        {
-            char[256] buffer = void;
-            char[] header = sformat(buffer, "%s: %s", key, value);
-            
-            // Strings are duplicated within cURL
-            curl_slist *temp = curl_slist_append(curl_headers, header.toStringz());
-            if (temp == null)
-            {
-                curl_slist_free_all(curl_headers);
-                throw new CurlException(error_buffer);
-            }
-            
-            curl_headers = temp;
-        }
-        
-        if (curl_headers)
-            curl_set_option(handle, CURLOPT_HTTPHEADER, curl_headers);
-        
-        return curl_headers;
+        curl_slist *list = makeHeaderList(headers);
+        scope (failure) curl_slist_free_all(list);
+        curl_set_option(handle, CURLOPT_HTTPHEADER, list);
+        return list;
     }
     
     HTTPResponse send(string path)
@@ -743,8 +701,13 @@ private:
         if (cookieJar !is null)
             curl_set_option(curl, CURLOPT_COOKIEJAR, cookieJar.toStringz());
         
-        // Add headers
+        // Detach before freeing so the handle never holds a freed list
         curl_slist *curl_headers = addAllHeaders(curl);
+        scope (exit)
+        {
+            cast(void)curl_easy_setopt(curl, CURLOPT_HTTPHEADER, cast(void*)null);
+            curl_slist_free_all(curl_headers);
+        }
         
         // Set user agent
         if (userAgent)
@@ -763,18 +726,12 @@ private:
         if (code)
             throw new CurlException(code);
         
-        // Cleanup headers only (handle stays alive)
-        if (curl_headers)
-            curl_slist_free_all(curl_headers);
-        
-        // Make up response, memory buffer holds its own memory buffer that
-        // it copied from reading the response
-        HTTPResponse response = HTTPResponse(
+        // Copy the body, memorybuf is reused by the next request
+        return HTTPResponse(
             cast(int)response_code,
-            memorybuf.toString(),
+            memorybuf.toString().idup,
             respHeaders,
         );
-        return response;
     }
 }
 

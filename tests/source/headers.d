@@ -34,3 +34,48 @@ unittest
     assert(("X-Ddcurl-Test" in h2.object) is null,
         "Removed header must not be re-sent from the freed slist");
 }
+
+/// Headers longer than 256 bytes must be sent intact (long bearer tokens).
+unittest
+{
+    import std.array : replicate;
+
+    string token = replicate("x", 1000);
+    scope auto client = new HTTPClient();
+    client.addHeader("X-Ddcurl-Long", token);
+
+    HTTPResponse r = client.get("https://httpbin.org/headers");
+    assert(r.code == 200);
+    assert(parseJSON(r.text)["headers"]["X-Ddcurl-Long"].str == token,
+        "Long header value mismatch");
+}
+
+/// A failed request must not leak its method into the next one.
+unittest
+{
+    scope auto client = new HTTPClient();
+    client.setMaxRedirects(5);
+
+    foreach (string method; ["PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"])
+    {
+        // .invalid never resolves (RFC 2606)
+        bool threw;
+        try switch (method)
+        {
+        case "PUT":     client.put("http://ddcurl.invalid/", "x"); break;
+        case "PATCH":   client.patch("http://ddcurl.invalid/", "x"); break;
+        case "DELETE":  client.del("http://ddcurl.invalid/"); break;
+        case "OPTIONS": client.options("http://ddcurl.invalid/"); break;
+        case "HEAD":    client.head("http://ddcurl.invalid/"); break;
+        default: assert(0);
+        }
+        catch (Exception) threw = true;
+        assert(threw, method ~ " to .invalid should fail");
+
+        HTTPResponse r = client.get("https://httpbin.org/anything");
+        assert(r.code == 200);
+        assert(r.text.length, "GET after failed " ~ method ~ " has no body");
+        assert(parseJSON(r.text)["method"].str == "GET",
+            "GET after failed " ~ method ~ " used the wrong method");
+    }
+}

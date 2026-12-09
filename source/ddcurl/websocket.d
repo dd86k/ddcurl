@@ -6,9 +6,9 @@ import core.stdc.string : memcpy, strerror;
 import core.stdc.errno  : errno, EINTR;
 import core.stdc.config : c_long;
 import core.time : MonoTime, msecs;
-import std.format;
 import std.string;
 import ddcurl.libcurl;
+import ddcurl.utils;
 import ddlogger;
 
 // NOTE: WebSocket struct allows to make multiple connections using a single WSClient
@@ -417,6 +417,7 @@ class WebSocketClient
         CURL *curl = curl_easy_init();
         if (curl == null)
             throw new CurlException("curl_easy_init failed");
+        scope (failure) curl_easy_cleanup(curl);
 
         curl_set_option(curl, CURLOPT_URL, url.toStringz());
         curl_set_option(curl, CURLOPT_CONNECT_ONLY, 2); // WS style
@@ -425,25 +426,10 @@ class WebSocketClient
         curl_set_option(curl, CURLOPT_VERBOSE, curlVerbose);
 
         // Set headers
-        curl_slist *curl_headers;
-        if (headers.length)
-        {
-            foreach (key, value; headers)
-            {
-                char[256] buffer = void;
-                char[] header = sformat(buffer, "%s: %s", key, value);
-                
-                curl_slist *temp = curl_slist_append(curl_headers, header.toStringz());
-                if (temp == null)
-                {
-                    curl_slist_free_all(curl_headers);
-                    throw new CurlException("curl_slist_append failed");
-                }
-                curl_headers = temp;
-            }
-
+        curl_slist *curl_headers = makeHeaderList(headers);
+        scope (failure) curl_slist_free_all(curl_headers);
+        if (curl_headers)
             curl_set_option(curl, CURLOPT_HTTPHEADER, curl_headers);
-        }
 
         // Perform HTTP call, curl manages the upgrade
         CURLcode code = curl_easy_perform(curl);
